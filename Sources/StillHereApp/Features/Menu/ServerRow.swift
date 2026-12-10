@@ -1,8 +1,7 @@
 import SwiftUI
 import StillHereCore
 
-/// One server. The summary is always shown; clicking it toggles the details and actions.
-/// Expansion is row `@State` under the port identity, so it survives refreshes.
+/// A real button expands details; the separate trailing button opens the server.
 struct ServerRow: View {
     let entry: ServerEntry
 
@@ -14,22 +13,25 @@ struct ServerRow: View {
     var body: some View {
         let probe = model.probe(for: entry)
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                summary(probe: probe)
-                    .contentShape(.rect)
-                    .onTapGesture { toggle() }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint(isExpanded ? "Hides details" : "Shows details and actions")
-                    .accessibilityAction { toggle() }
+            HStack(alignment: .top, spacing: 4) {
+                Button { isExpanded.toggle() } label: {
+                    summary(probe: probe)
+                        .contentShape(.rect)
+                }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+                    .accessibilityHint(isExpanded ? "Hide details and actions" : "Show details and actions")
+                    .accessibilityIdentifier("server-details-\(entry.port)-\(entry.rootPID)")
                 Button {
                     actions.open(model.url(for: entry))
                 } label: {
                     Image(systemName: "arrow.up.forward.square")
+                        .frame(width: 26, height: 24)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.borderless)
                 .help("Open \(model.url(for: entry).absoluteString)")
-                .accessibilityLabel("Open in browser")
+                .accessibilityLabel(Text(verbatim: "Open port \(entry.port) in browser"))
             }
             if let phase = model.stopFlow.phase(for: entry) {
                 StopConfirmationBar(entry: entry, phase: phase)
@@ -39,63 +41,51 @@ struct ServerRow: View {
                 ServerRowActions(entry: entry)
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .padding(.vertical, 8)
-        .background(.quaternary.opacity(isHovering || isExpanded ? 0.6 : 0), in: .rect(cornerRadius: 8))
-        .padding(.horizontal, 4)
+        .background(.quaternary.opacity(isHovering || isExpanded ? 0.55 : 0), in: .rect(cornerRadius: 6))
+        .padding(.horizontal, 6)
         .onHover { isHovering = $0 }
     }
 
-    private func toggle() {
-        withAnimation(.snappy(duration: 0.2)) { isExpanded.toggle() }
-    }
-
     private func summary(probe: ProbeResult?) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text(verbatim: "localhost:\(entry.port)")
-                    .font(.body.monospacedDigit().weight(.semibold))
-                FrameworkBadge(guess: model.framework(for: entry))
-                Spacer(minLength: 4)
-                StatusPill(probe: probe, hiddenReason: entry.hiddenReason)
-            }
-            subtitle
-                .font(.caption)
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(agentHelp)
-            if let title = probe?.title, !title.isEmpty {
-                Text(title)
+                .frame(width: 10, height: 20)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(verbatim: "localhost:\(entry.port)")
+                        .font(.callout.monospacedDigit().weight(.semibold))
+                        .fixedSize(horizontal: true, vertical: false)
+                    FrameworkBadge(guess: model.framework(for: entry))
+                    Spacer(minLength: 2)
+                    StatusPill(probe: probe, hiddenReason: entry.hiddenReason)
+                }
+                Text(subtitle(probe: probe))
                     .font(.caption)
+                    .foregroundStyle(MenuTone.detail)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .truncationMode(.middle)
+                if entry.agent?.isOrphaned == true {
+                    Label("Agent session ended", systemImage: "clock.badge.exclamationmark")
+                        .font(.caption)
+                        .foregroundStyle(MenuTone.detail)
+                        .help("The server still runs; the session that started it has ended.")
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Project · branch · agent · process · uptime; the agent turns orange once orphaned.
-    private var subtitle: Text {
-        var leading: [String] = []
-        if let project = entry.project { leading.append(project.displayName) }
-        if let git = entry.git { leading.append(git.worktree == nil ? git.headDescription : "\(git.headDescription) (worktree)") }
-        var trailing = ["\(entry.processName) \(entry.rootPID)"]
-        if let uptime = entry.uptime(at: model.now()) { trailing.append(UptimeFormatter.string(from: uptime)) }
-
-        guard let agent = entry.agent else { return Text((leading + trailing).joined(separator: " · ")) }
-        let agentText = agent.isOrphaned
-            ? Text("\(agent.kind.displayName) · orphaned").foregroundStyle(.orange)
-            : Text(agent.kind.displayName)
-        let before = leading.isEmpty ? "" : leading.joined(separator: " · ") + " · "
-        return Text("\(before)\(agentText) · \(trailing.joined(separator: " · "))")
-    }
-
-    private var agentHelp: String {
-        guard let agent = entry.agent else { return "" }
-        let name = agent.kind.displayName
-        return agent.isOrphaned
-            ? "Started by \(name); that session has ended, so nothing will stop this server for you."
-            : "Started by \(name)."
+    private func subtitle(probe: ProbeResult?) -> String {
+        let project = entry.project?.displayName ?? entry.processName
+        if let title = probe?.title, !title.isEmpty, title != project {
+            return "\(project) · \(title)"
+        }
+        if let git = entry.git { return "\(project) · \(git.headDescription)" }
+        return project
     }
 }

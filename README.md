@@ -14,8 +14,8 @@ Still Here finds the dev servers running on your Mac and traces each one to its
 project, git branch and the coding agent session that started it. You get it
 three ways, all answering from the same detector:
 
-- a **menu bar app** with one dropdown for every server (the icon shows how many
-  are running, the header how many are orphaned)
+- a **menu bar app** with a list of dev servers (the icon shows how many are
+  visible, and the header notes servers whose starting sessions ended)
 - a **`stillhere` command** for your terminal and scripts
 - an **MCP server** (`stillhere mcp`) so Claude Code, Codex and other agents can
   wait for, list and clean up the servers they start
@@ -37,7 +37,13 @@ can overwrite each other. A session and a worker it started are not a
 collision. A Claude Code hook can tell an agent about a collision before it
 edits anything.
 
-Each row shows:
+Each row shows the port, framework, project and available HTTP status. Select
+the row to see details and actions. The button at the right opens the server
+in your default browser without expanding the row. Expand **agent sessions**
+to see who shares a checkout; the shared-checkout count stays visible when
+the group is closed.
+
+In server details you can find:
 
 - the port and URL (`http://localhost:<port>/`, or `https://` for TLS-only dev
   servers)
@@ -51,8 +57,8 @@ Each row shows:
 - uptime
 - HTTP status and page title, from a quick GET to the loopback address
 
-Row actions: **Open** in the default browser, **Copy URL**, **Reveal** the
-project in Finder, open the project folder in your **Terminal** app (iTerm2,
+Row actions: **Copy URL**, open the project in **Finder**, open the project
+folder in your **Terminal** app (iTerm2,
 Ghostty, Warp or Terminal; see Settings), and **Stop**. Stop
 asks for confirmation and sends SIGTERM. If that same process is still running
 about 3 seconds later, it offers SIGKILL for it; if it exited and something else
@@ -67,7 +73,7 @@ is reported as still running rather than as a successful Stop.
 Stop is never offered for system, daemon or app-helper listeners, and the app
 never signals itself, launchd, or processes owned by another user.
 
-**Flush** in the menu footer reviews orphaned servers and leftover development
+**Flush…** in the menu footer reviews orphaned servers and leftover development
 processes, including Node workers that no longer have a listening port. Review
 the captured names, PIDs and project folders, then confirm **Stop processes**.
 Flush leaves active agent sessions, their hosts, descendants and processes in
