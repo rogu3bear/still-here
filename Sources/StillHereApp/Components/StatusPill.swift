@@ -8,33 +8,24 @@ struct StatusPill: View {
 
     var body: some View {
         if let hiddenReason {
-            pill(hiddenReason.label, color: .gray)
+            statusText("Hidden", explanation: hiddenReason.label)
         } else if let probe {
             if let status = probe.status {
-                pill("\(status)", color: color(for: status))
-                    .help(HTTPURLResponse.localizedString(forStatusCode: status).capitalized)
+                let reason = status == 200 ? "OK" : HTTPURLResponse.localizedString(forStatusCode: status)
+                statusText("\(status)", explanation: "HTTP \(status) \(reason) at the root URL")
             } else if probe.failure != nil {
-                pill("No HTTP", color: .gray)
+                statusText("No HTTP", explanation: "No HTTP response at the root URL")
             }
         }
     }
 
-    private func pill(_ text: String, color: Color) -> some View {
+    private func statusText(_ text: String, explanation: String) -> some View {
         Text(text)
-            .font(.caption2.monospacedDigit().weight(.semibold))
+            .font(.caption.monospacedDigit())
             .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .foregroundStyle(color)
-            .background(color.opacity(0.15), in: .capsule)
-    }
-
-    private func color(for status: Int) -> Color {
-        switch status {
-        case 200..<300: .green
-        case 300..<400: .blue
-        case 400..<500: .orange
-        default: .red
-        }
+            .fixedSize()
+            .foregroundStyle(MenuTone.detail)
+            .accessibilityLabel(explanation)
+            .help(explanation)
     }
 }

@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Visible rows, then (when enabled) hidden rows. Rows are identified by port, so row
-/// state survives refreshes. The list scrolls once it exceeds `maxHeight`.
+/// One bounded scroll area for the agent disclosure, visible servers and hidden listeners.
 struct ServerList: View {
     @Environment(ServerListModel.self) private var model
     @Environment(SettingsStore.self) private var settings
@@ -20,9 +19,18 @@ struct ServerList: View {
 
     private var rows: some View {
         VStack(alignment: .leading, spacing: 0) {
+            SessionsSection()
             let visible = model.visibleServers
             if visible.isEmpty {
-                EmptyState(hiddenCount: model.hiddenServers.count, showingHidden: settings.showHiddenServers)
+                if model.lastRefreshed != nil {
+                    EmptyState(hiddenCount: model.hiddenServers.count, showingHidden: settings.showHiddenServers)
+                } else if model.lastError == nil {
+                    Text("Looking for dev servers…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                }
             }
             ForEach(visible) { entry in
                 ServerRow(entry: entry)

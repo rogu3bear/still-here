@@ -1,5 +1,10 @@
 import SwiftUI
 
+enum MenuTone {
+    /// Muted metadata still needs to read at caption size in both appearances.
+    static var detail: Color { .primary.opacity(0.82) }
+}
+
 /// Root of the window-style menu panel. SwiftUI mounts it when the panel opens and
 /// unmounts it when it closes, so `.task` is the refresh-on-open hook (and is cancelled,
 /// with any probes it started, on close).
@@ -11,7 +16,6 @@ struct MenuPanel: View {
             MenuHeader()
             Divider()
             FlushPanel()
-            SessionsSection()
             ServerList()
             Divider()
             MenuFooter()

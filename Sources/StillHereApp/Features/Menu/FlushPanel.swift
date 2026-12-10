@@ -28,19 +28,19 @@ struct FlushPanel: View {
         case .scanning:
             HStack { ProgressView().controlSize(.small); Text("Checking processes and active sessions…") }
         case .confirming(let candidates):
-            Text(candidates.isEmpty ? "Nothing to flush" : "Flush \(candidates.count) leftover processes?")
+            Text(candidates.isEmpty ? "No leftover processes to stop" : "Review cleanup")
                 .font(.callout.weight(.semibold))
-            Text("Processes tied to active sessions and uncertain ownership are left running.")
-                .foregroundStyle(.secondary)
+            Text("Active sessions and processes with uncertain ownership stay running.")
+                .foregroundStyle(MenuTone.detail)
                 .fixedSize(horizontal: false, vertical: true)
             if !candidates.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(candidates) { candidate in
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(candidate.target.name) · PID \(candidate.target.pid)")
+                                Text(verbatim: "\(candidate.target.name) · PID \(candidate.target.pid)")
                                 Text("\((candidate.directory as NSString).lastPathComponent) · \(candidate.reason.rawValue)")
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(MenuTone.detail)
                             }
                             .help(candidate.directory)
                         }
@@ -53,14 +53,14 @@ struct FlushPanel: View {
                 Button(candidates.isEmpty ? "Done" : "Cancel") { flow.dismiss() }
                 Spacer()
                 if !candidates.isEmpty {
-                    Button("Stop \(candidates.count) processes", role: .destructive) {
+                    Button(candidates.count == 1 ? "Stop 1 process" : "Stop \(candidates.count) processes", role: .destructive) {
                         Task { await flow.confirm(config: settings.ignoreConfiguration) }
                     }
                     .buttonStyle(.bordered)
                 }
             }
         case .running(let count):
-            HStack { ProgressView().controlSize(.small); Text("Flushing \(count) processes…") }
+            HStack { ProgressView().controlSize(.small); Text(count == 1 ? "Stopping 1 process…" : "Stopping \(count) processes…") }
         case .finished(let report):
             Text("Flush: \(report.stopped) stopped, \(report.preserved) preserved, \(report.unresolved) unresolved")
                 .fontWeight(.semibold)

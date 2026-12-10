@@ -27,7 +27,7 @@ struct StopConfirmationBar: View {
         let port = entry.port
         switch phase {
         case .confirmTerminate(let target):
-            Text("Stop \(target.name) (PID \(target.pid)) on :\(port)?")
+            Text(verbatim: "Stop \(target.name) (PID \(target.pid)) on port \(port)?")
             Spacer(minLength: 4)
             Button("Cancel") { flow.dismiss(entry) }
                 .keyboardShortcut(.cancelAction)
@@ -36,10 +36,10 @@ struct StopConfirmationBar: View {
                 .tint(.red)
         case .terminating(let target):
             ProgressView().controlSize(.mini)
-            Text("Sent SIGTERM to PID \(target.pid); waiting for it to exit…")
+            Text(verbatim: "Waiting for PID \(target.pid) to exit after SIGTERM…")
         case .stillRunning(let target):
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text("PID \(target.pid) (\(target.name)) is still running after SIGTERM.")
+            Text(verbatim: "PID \(target.pid) (\(target.name)) is still running after SIGTERM.")
             Spacer(minLength: 4)
             Button("Cancel") { flow.dismiss(entry) }
                 .keyboardShortcut(.cancelAction)
@@ -49,7 +49,7 @@ struct StopConfirmationBar: View {
                 .help("Send SIGKILL to PID \(target.pid)")
         case .killing(let target):
             ProgressView().controlSize(.mini)
-            Text("Sent SIGKILL to PID \(target.pid)…")
+            Text(verbatim: "Sent SIGKILL to PID \(target.pid)…")
         case .failed(let message):
             Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
             Text(message).fixedSize(horizontal: false, vertical: true)

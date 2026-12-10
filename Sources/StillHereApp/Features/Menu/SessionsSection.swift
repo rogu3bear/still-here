@@ -1,27 +1,43 @@
 import SwiftUI
 import StillHereCore
 
-/// Agent sessions working in git checkouts, above the servers. Sessions that share a
-/// checkout with another independent session are orange.
+/// A compact warning keeps shared checkouts visible without opening a second list by default.
 struct SessionsSection: View {
     @Environment(ServerListModel.self) private var model
+    @State private var isExpanded = false
 
     var body: some View {
         let overview = model.sessionOverview
         let ordered = overview.displayOrder
         if !ordered.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Agents")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                ForEach(ordered, id: \.session.pid) { item in
-                    SessionRow(session: item.session, partners: overview.collisionPartners(of: item.session))
-                        .padding(.leading, CGFloat(min(item.depth, 3)) * 14)
+            DisclosureGroup(isExpanded: $isExpanded) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(ordered, id: \.session.pid) { item in
+                        SessionRow(session: item.session, partners: overview.collisionPartners(of: item.session))
+                            .padding(.leading, CGFloat(min(item.depth, 3)) * 14)
+                    }
+                }
+                .padding(.vertical, 4)
+            } label: {
+                HStack(spacing: 6) {
+                    let count = ordered.count
+                    Text(count == 1 ? "1 agent session" : "\(count) agent sessions")
+                        .font(.callout.weight(.medium))
+                    if model.collisionCount > 0 {
+                        Spacer(minLength: 6)
+                        let overlaps = model.collisionCount
+                        Label(overlaps == 1 ? "1 shared checkout" : "\(overlaps) shared checkouts",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(MenuTone.detail)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .help("Independent writing sessions share a checkout. Their edits can overlap.")
+                    }
                 }
             }
-            .padding(.bottom, 4)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .accessibilityIdentifier("agent-sessions")
             Divider()
         }
     }
@@ -38,7 +54,7 @@ struct SessionRow: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
                 Image(systemName: colliding ? "exclamationmark.triangle.fill" : session.role.isWriter ? "sparkles" : "eye")
-                    .foregroundStyle(colliding ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(.secondary)
                     .imageScale(.small)
                 Text(session.kind.displayName).font(.callout.weight(.medium))
                 Text(checkoutText).font(.callout).lineLimit(1).truncationMode(.middle)
@@ -47,22 +63,27 @@ struct SessionRow: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            HStack(spacing: 0) {
-                // The branch gives way first; the collision partner or PID always stays whole.
-                Text(branchText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(0)
-                Text(" · " + detailText)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .layoutPriority(1)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    Text(branchText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(" · " + detailText)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(branchText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(detailText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .font(.caption)
-            .foregroundStyle(colliding ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+            .foregroundStyle(MenuTone.detail)
             .padding(.leading, 20)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 2)
         .padding(.vertical, 3)
         .help(helpText)
         .accessibilityElement(children: .combine)

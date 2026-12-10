@@ -1,7 +1,7 @@
 import SwiftUI
 import StillHereCore
 
-/// Open, Copy URL, Reveal in Finder, Open in Terminal, Stop.
+/// Secondary actions. Opening in the browser stays in the same place on every row.
 struct ServerRowActions: View {
     let entry: ServerEntry
 
@@ -13,9 +13,7 @@ struct ServerRowActions: View {
     var body: some View {
         let folder = entry.project?.projectRoot
         HStack(spacing: 6) {
-            Button("Open", systemImage: "safari") { actions.open(model.url(for: entry)) }
-                .help("Open in the default browser")
-            Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
+            Button(copied ? "URL copied" : "Copy URL", systemImage: copied ? "checkmark" : "doc.on.doc") {
                 actions.copy(model.url(for: entry))
                 copied = true
             }
@@ -43,7 +41,7 @@ struct ServerRowActions: View {
                   ? "Stop this server (SIGTERM, after confirmation)"
                   : "System, daemon and app-helper processes can't be stopped from here")
         }
-        // Titles only for the utility buttons so all five fit the 400 pt panel untruncated.
+        // Utility buttons have one consistent compact style.
         .labelStyle(.titleOnly)
         .buttonStyle(.bordered)
         .controlSize(.small)

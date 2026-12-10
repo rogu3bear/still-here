@@ -10,12 +10,13 @@ struct MenuFooter: View {
         HStack(spacing: 12) {
             OpenSettingsButton()
             Spacer()
-            Button("Flush", systemImage: "wind") {
+            Button("Flush…") {
                 Task { await model.flushFlow.request(config: settings.ignoreConfiguration) }
             }
             .disabled(model.flushFlow.isBusy || model.stopFlow.isBusy)
             .help("Review orphaned servers and detached dev processes to stop. Active sessions are preserved.")
-            Button("About Still Here") { AboutPanel.show() }
+            Button("About") { AboutPanel.show() }
+                .accessibilityLabel("About Still Here")
             Button("Quit") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")
                 .help("Quit Still Here (⌘Q)")
