@@ -6,7 +6,8 @@ pub const INSTALLER_URL: &str =
 pub const CHECKSUM_URL: &str =
     "https://github.com/rogu3bear/still-here/releases/download/v0.1.0/stillhere-0.1.0.pkg.sha256";
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+// Public installer label, pinned with its URLs until the site release qualifies.
+pub const VERSION: &str = "0.1.0";
 
 #[component]
 pub fn Brand() -> impl IntoView {
