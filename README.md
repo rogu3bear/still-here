@@ -102,10 +102,9 @@ on first launch; the CLI can read the legacy ignore list before that launch.
 Update existing MCP configurations and hooks to invoke `stillhere`. Launch at
 login belongs to the new app identity; enable it from the new installed copy.
 
-Download the signed, Apple-notarized
-[v0.1.0 installer](https://github.com/rogu3bear/still-here/releases/download/v0.1.0/stillhere-0.1.0.pkg).
-The [release](https://github.com/rogu3bear/still-here/releases/tag/v0.1.0) includes
-its SHA-256 checksum. You can also [build from source](#build-from-source).
+Download the signed, Apple-notarized installer and its SHA-256 checksum from the
+[latest public release](https://github.com/rogu3bear/still-here/releases/latest).
+You can also [build from source](#build-from-source).
 
 Open `stillhere-<version>.pkg` and follow the installer. It installs
 `/Applications/Still Here.app` and links the command-line tool at
