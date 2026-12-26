@@ -8,6 +8,13 @@ public protocol ServerDetector: Sendable {
     func probe(_ entry: ServerEntry) async -> ProbeResult
 }
 
+/// A closed panel needs only a current count. Pass the last successful rows under
+/// the same rules. Nil means their listener and root process inputs are unchanged,
+/// not that the project or launcher metadata is fresh enough to display.
+public protocol IdleServerDetector: ServerDetector {
+    func scanForChanges(config: IgnoreConfiguration, previous: [ServerEntry]) async throws -> [ServerEntry]?
+}
+
 public extension ServerDetector {
     func scan(config: IgnoreConfiguration, port: Int?) async throws -> [ServerEntry] {
         let entries = try await scan(config: config)

@@ -17,6 +17,7 @@ struct MenuPanel: View {
             Divider()
             FlushPanel()
             ServerList()
+                .disabled(model.metadataDeferred)
             Divider()
             MenuFooter()
         }

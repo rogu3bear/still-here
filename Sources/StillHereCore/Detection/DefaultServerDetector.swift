@@ -3,7 +3,7 @@ import Foundation
 /// Live detector: listeners -> groups by port -> process details -> classification ->
 /// manifest, git and agent provenance (visible rows only) -> framework guess. Runs on its
 /// own actor, never on main.
-public actor DefaultServerDetector: ServerDetector {
+public actor DefaultServerDetector: IdleServerDetector {
     private let listenerSource: any ListenerSource
     private let inspector: any ProcessInspector
     private let prober: any HTTPProber
@@ -35,12 +35,35 @@ public actor DefaultServerDetector: ServerDetector {
     }
 
     public func scan(config: IgnoreConfiguration, port: Int?) async throws -> [ServerEntry] {
+        let (groups, details) = try await inspect(port: port)
+        return await entries(for: groups, details: details, config: config)
+    }
+
+    public func scanForChanges(config: IgnoreConfiguration, previous: [ServerEntry]) async throws -> [ServerEntry]? {
+        let (groups, details) = try await inspect(port: nil)
+        if groups.count == previous.count, zip(groups, previous).allSatisfy({ group, row in
+            group.port == row.port && group.rootPID == row.rootPID && group.rootCommand == row.command
+                && group.workerPIDs == row.workerPIDs && group.bindings == row.bindings
+                && details[group.rootPID] == row.process
+        }) {
+            return nil
+        }
+        return await entries(for: groups, details: details, config: config)
+    }
+
+    private func inspect(port: Int?) async throws -> ([ListenerGroup], [Int32: ProcessDetails]) {
         let records = try await listenerSource.listeners()
         // Worker trees and bindings are grouped independently on each port.
         let matches = port.map { target in records.filter { $0.port == target } } ?? records
-        guard !matches.isEmpty else { return [] }
+        guard !matches.isEmpty else { return ([], [:]) }
         let groups = ListenerGrouper.group(matches)
         let details = await inspector.details(for: groups.flatMap(\.memberPIDs))
+        return (groups, details)
+    }
+
+    private func entries(
+        for groups: [ListenerGroup], details: [Int32: ProcessDetails], config: IgnoreConfiguration
+    ) async -> [ServerEntry] {
         // Snapshot display facts once per exact cwd, only for this invocation.
         var cache: [Data: DirectoryFacts] = [:]
         var entries: [ServerEntry] = []

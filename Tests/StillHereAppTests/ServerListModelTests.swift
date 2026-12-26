@@ -74,6 +74,168 @@ import StillHereCore
         #expect(!model.isRefreshing)
     }
 
+    private actor IdleFixture: IdleServerDetector, SessionSource {
+        let detector = FakeServerDetector(scenario: .init(entries: [SampleServers.vite]))
+        var sessionReads = 0
+        var checks = 0
+        enum Step { case idle, sessions, full }
+        nonisolated struct Gate: Sendable {
+            let started = AsyncStream<Void>.makeStream()
+            let resume = AsyncStream<Void>.makeStream()
+        }
+        private var gates: [Step: Gate] = [:]
+
+        func hold(_ step: Step) -> Gate {
+            let gate = Gate()
+            gates[step] = gate
+            return gate
+        }
+
+        private func pause(_ step: Step) async {
+            guard let gate = gates.removeValue(forKey: step) else { return }
+            gate.started.continuation.finish()
+            for await _ in gate.resume.stream {}
+        }
+
+        func sessions() async -> [AgentSession] {
+            sessionReads += 1
+            await pause(.sessions)
+            return []
+        }
+
+        func scan(config: IgnoreConfiguration) async throws -> [ServerEntry] {
+            let entries = try await detector.scan(config: config)
+            await pause(.full)
+            return entries
+        }
+
+        func scanForChanges(config: IgnoreConfiguration, previous: [ServerEntry]) async throws -> [ServerEntry]? {
+            checks += 1
+            await pause(.idle)
+            let scenario = detector.scenario
+            if let error = scenario.scanError { throw error }
+            return scenario.entries == previous ? nil : scenario.entries
+        }
+
+        func probe(_ entry: ServerEntry) async -> ProbeResult { await detector.probe(entry) }
+    }
+
+    private func idleModel(_ fixture: IdleFixture) -> ServerListModel {
+        ServerListModel(detector: fixture, sessionSource: fixture, settings: SettingsStore(defaults: temp.defaults),
+                        signaller: ProcessSignaller(system: InertSignalSystem()), clock: FixedNow(SampleServers.referenceDate))
+    }
+
+    @Test func onlyUnchangedClosedTimersSkipFullWork() async {
+        let fixture = IdleFixture()
+        let model = idleModel(fixture)
+        await model.refresh(.timer)
+        await model.refresh(.timer)
+        #expect(await fixture.sessionReads == 1)
+        #expect(await fixture.checks == 1)
+        #expect(model.visibleCount == 1)
+
+        fixture.detector.scenario.entries = []
+        await model.refresh(.timer)
+        #expect(model.visibleCount == 0)
+        #expect(fixture.detector.scanCount == 1)
+        #expect(await fixture.sessionReads == 2)
+        model.settings.addProcessName("node")
+        await model.refresh(.timer)
+        #expect(fixture.detector.lastConfig?.processNames.contains("node") == true)
+
+        fixture.detector.scenario.scanError = .commandFailed(executable: "fixture", status: 2)
+        await model.refresh(.timer)
+        #expect(model.lastError != nil)
+        fixture.detector.scenario.scanError = nil
+        await model.refresh(.timer)
+        #expect(model.lastError == nil)
+        await model.refresh(.manual)
+        await model.refresh(.serverStopped)
+        #expect(fixture.detector.scanCount == 5)
+        #expect(await fixture.checks == 3)
+        #expect(fixture.detector.probedPorts.isEmpty)
+    }
+
+    @Test func openingDuringIdleCheckRefreshesSessionsBeforeProbing() async {
+        let fixture = IdleFixture()
+        let model = idleModel(fixture)
+        await model.refresh(.timer)
+        let gate = await fixture.hold(.idle)
+        let timer = Task {
+            await model.refresh(.timer)
+            gate.started.continuation.finish() // Let the assertion fail if the check was skipped.
+        }
+        for await _ in gate.started.stream {}
+        model.isPanelOpen = true
+        Task { gate.resume.continuation.finish() }
+        await model.refresh(.menuOpened)
+        await timer.value
+        #expect(await fixture.checks == 1)
+        #expect(await fixture.sessionReads == 2)
+        #expect(fixture.detector.scanCount == 2)
+        #expect(fixture.detector.probedPorts == [SampleServers.vite.port])
+        #expect(!model.isRefreshing)
+    }
+
+    @Test func deferredMetadataRequiresSuccessfulReopenBeforeProbing() async {
+        let fixture = IdleFixture()
+        let model = idleModel(fixture)
+        await model.refresh(.timer)
+        #expect(!model.metadataDeferred)
+        await model.refresh(.timer)
+        #expect(model.metadataDeferred)
+        model.isPanelOpen = true
+        fixture.detector.scenario.scanError = .commandFailed(executable: "fixture", status: 2)
+        await model.refresh(.menuOpened)
+        #expect(model.metadataDeferred)
+        #expect(model.lastError != nil)
+        #expect(fixture.detector.probedPorts.isEmpty)
+        fixture.detector.scenario.scanError = nil
+        await model.refresh(.manual)
+        #expect(!model.metadataDeferred)
+        #expect(fixture.detector.probedPorts == [SampleServers.vite.port])
+    }
+
+    @Test func explicitRefreshJoiningChangedIdleScanReadsListenersAgain() async {
+        let fixture = IdleFixture()
+        let model = idleModel(fixture)
+        await model.refresh(.timer)
+        fixture.detector.scenario.entries = [SampleServers.next]
+        let gate = await fixture.hold(.sessions)
+        let timer = Task {
+            await model.refresh(.timer)
+            gate.started.continuation.finish()
+        }
+        for await _ in gate.started.stream {}
+        fixture.detector.scenario.entries = []
+        Task { gate.resume.continuation.finish() }
+        await model.refresh(.serverStopped)
+        await timer.value
+        #expect(model.servers.isEmpty)
+        #expect(fixture.detector.scanCount == 2)
+    }
+
+    @Test func changedRulesDiscardInFlightRowsEvenWhenRetryFails() async {
+        let fixture = IdleFixture()
+        let model = idleModel(fixture)
+        model.isPanelOpen = true
+        let gate = await fixture.hold(.full)
+        let opening = Task {
+            await model.refresh(.menuOpened)
+            gate.started.continuation.finish()
+        }
+        for await _ in gate.started.stream {}
+        model.settings.addProcessName("node")
+        fixture.detector.scenario.scanError = .commandFailed(executable: "fixture", status: 2)
+        gate.resume.continuation.finish()
+        await opening.value
+        #expect(fixture.detector.scanCount == 2)
+        #expect(model.lastError != nil)
+        #expect(model.servers.isEmpty)
+        #expect(model.lastRefreshed == nil)
+        #expect(fixture.detector.probedPorts.isEmpty)
+    }
+
     @Test func failedScanKeepsTheLastListAndReportsIt() async {
         let detector = FakeServerDetector()
         let model = ServerListModel.make(detector, defaults: temp)

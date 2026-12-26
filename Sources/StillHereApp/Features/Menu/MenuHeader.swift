@@ -58,12 +58,13 @@ struct MenuHeader: View {
     private var title: String {
         if model.lastRefreshed == nil { return "Dev servers" }
         let count = model.visibleCount
-        return count == 1 ? "1 dev server" : "\(count) dev servers"
+        let servers = count == 1 ? "1 dev server" : "\(count) dev servers"
+        return model.metadataDeferred ? "\(servers) · Cached details" : servers
     }
 
     private var context: [String] {
         var items: [String] = []
-        if model.orphanCount > 0 {
+        if !model.metadataDeferred, model.orphanCount > 0 {
             items.append(model.orphanCount == 1 ? "1 server from an ended session" : "\(model.orphanCount) servers from ended sessions")
         }
         if !settings.showHiddenServers, !model.hiddenServers.isEmpty {
