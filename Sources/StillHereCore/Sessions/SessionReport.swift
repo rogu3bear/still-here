@@ -160,7 +160,8 @@ public struct SessionOverview: Sendable, Hashable {
         let index = SessionServerIndex(servers)
         var paths: [Int32: [String]] = [:]
         for collision in collisions {
-            for pid in collision.sessionPIDs {
+            // The single-report path includes each collision once, even with repeated PIDs.
+            for pid in Set(collision.sessionPIDs) {
                 paths[pid, default: []].append(collision.checkout.checkoutRoot)
             }
         }

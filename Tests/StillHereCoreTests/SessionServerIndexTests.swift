@@ -8,7 +8,7 @@ import Testing
         let start = now.addingTimeInterval(-60)
         let shared = [GitContext(checkoutRoot: "/z"), GitContext(checkoutRoot: "/a")]
         let sessions = [
-            AgentSession(pid: 20, kind: .codex, startTime: start, checkouts: shared, memberPIDs: [21, 99]),
+            AgentSession(pid: 20, kind: .codex, startTime: start, checkouts: shared + [shared[0]], memberPIDs: [21, 99]),
             AgentSession(pid: 10, kind: .claudeCode, startTime: start, checkouts: shared, memberPIDs: [11, 99]),
             AgentSession(pid: 30, kind: .codex, startTime: start)
         ]
