@@ -85,11 +85,15 @@ import StillHereCore
 
     @Test func terminalRefreshUsesTheInjectedInventory() {
         let alternative = TerminalApp(bundleID: "example.terminal", name: "Fixture")
-        var inventory = [alternative, .appleTerminal]
-        let settings = SettingsStore(defaults: temp.defaults, findTerminals: { inventory })
+        final class Inventory {
+            var installed: [TerminalApp] = []
+        }
+        let inventory = Inventory()
+        inventory.installed = [alternative, .appleTerminal]
+        let settings = SettingsStore(defaults: temp.defaults, findTerminals: { inventory.installed })
         #expect(settings.automaticTerminal == alternative)
         settings.terminalBundleID = alternative.bundleID
-        inventory = [.appleTerminal]
+        inventory.installed = [.appleTerminal]
         settings.refreshInstalledTerminals()
         #expect(settings.terminal == .appleTerminal)
         #expect(settings.terminalBundleID == alternative.bundleID)

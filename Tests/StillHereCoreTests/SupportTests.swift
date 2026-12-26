@@ -20,6 +20,10 @@ import Testing
 
 /// Retains the real pipe, async drain, deadlines and cancellation path in Job.
 private final class FixtureChild: ChildProcess {
+    struct MissingTool: Error, CustomStringConvertible {
+        let description = "fixture executable missing"
+    }
+
     enum Behavior: Sendable {
         case exit(Int32, Data)
         case wait(AsyncStream<Void>.Continuation)
@@ -43,7 +47,7 @@ private final class FixtureChild: ChildProcess {
 
     func start(onExit: @escaping @Sendable () -> Void) throws {
         switch behavior {
-        case .missing: throw CocoaError(.fileNoSuchFile)
+        case .missing: throw MissingTool()
         case .exit(_, let data):
             DispatchQueue.global().async { [writer] in
                 writer.write(data)
@@ -117,7 +121,7 @@ private final class FixtureChild: ChildProcess {
 
     @Test func missingExecutableFailsToLaunch() async {
         await #expect(throws: SubprocessError.launchFailed(
-            executable: "/fixture/tool", message: "\(CocoaError(.fileNoSuchFile))"
+            executable: "/fixture/tool", message: "fixture executable missing"
         )) {
             try await runner(.missing).run("/fixture/tool", ["hello", "world"], timeout: .seconds(1))
         }
