@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import Synchronization
 import Testing
 import StillHereCore
 @testable import StillHereApp
@@ -115,6 +117,36 @@ import StillHereCore
         model.isPanelOpen = true
         await model.refresh(.menuOpened)
         #expect(detector.probedPorts.isEmpty)
+    }
+
+    @Test func observingAnUnprobedRowTracksOnlyItsOwnResult() async {
+        let first = SampleServers.vite
+        let second = SampleServers.next
+        let detector = FakeServerDetector(scenario: .init(entries: [second, first]))
+        let model = ServerListModel.make(detector, defaults: temp)
+        await model.refresh(.timer)
+
+        let changes = Mutex(0)
+        let initial = withObservationTracking {
+            model.probe(for: first)
+        } onChange: {
+            changes.withLock { $0 += 1 }
+        }
+        #expect(initial == nil)
+        let ok = ProbeResult(host: ProbeHosts.ipv6, status: 200)
+        model.apply(ok, for: second.probeKey)
+        #expect(changes.withLock { $0 } == 0)
+        model.apply(ok, for: first.probeKey)
+        #expect(changes.withLock { $0 } == 1)
+
+        var replacement = first
+        replacement.process?.startTime = SampleServers.referenceDate
+        detector.scenario.entries = [second, replacement]
+        await model.refresh(.timer)
+        #expect(model.probe(for: second) == ok)
+        #expect(model.probe(for: replacement) == nil)
+        model.apply(ok, for: first.probeKey)
+        #expect(model.probe(for: replacement) == nil)
     }
 
     @Test func staleProbeIsDropped() async {

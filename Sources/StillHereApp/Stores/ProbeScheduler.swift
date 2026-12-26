@@ -20,14 +20,14 @@ struct ProbeScheduler {
     /// than `maxAge`. Hidden entries and entries already being probed are skipped.
     func entriesNeedingProbe(
         _ entries: [ServerEntry],
-        records: [ServerEntry.ID: ProbeRecord],
+        lastProbe: (ServerEntry.ProbeKey) -> Date?,
         now: Date,
         maxAge: TimeInterval
     ) -> [ServerEntry] {
         entries.filter { entry in
             guard !entry.isHidden, !inFlight.contains(entry.probeKey) else { return false }
-            guard let record = records[entry.id], record.key == entry.probeKey else { return true }
-            return now.timeIntervalSince(record.probedAt) >= maxAge
+            guard let probedAt = lastProbe(entry.probeKey) else { return true }
+            return now.timeIntervalSince(probedAt) >= maxAge
         }
     }
 
