@@ -60,6 +60,32 @@ import Testing
         #expect(groups.map(\.memberPIDs) == [[100, 101, 102], [900]])
     }
 
+    @Test func childFirstChainKeepsTheActualRootEvenWhenItsPIDIsLarger() {
+        let workers = Array(Int32(100)...611)
+        let root = ListenerRecord(pid: 900, ppid: 1, command: "parent", family: .ipv4, bindAddress: "*", port: 8000)
+        let chain = [root] + workers.map { pid in
+            ListenerRecord(pid: pid, ppid: pid == 100 ? root.pid : pid - 1, command: "child",
+                           family: .ipv4, bindAddress: "*", port: 8000)
+        }
+        let groups = ListenerGrouper.group(Array(chain.reversed()))
+        #expect(groups == ListenerGrouper.group(chain))
+        #expect(groups.map(\.rootPID) == [root.pid])
+        #expect(groups.first?.rootCommand == "parent")
+        #expect(groups.first?.workerPIDs == workers)
+    }
+
+    @Test func cyclicParentLinksUseLowestPIDAndKeepOtherGroupsSeparate() {
+        let records = [
+            ListenerRecord(pid: 30, ppid: 20, command: "c", family: .ipv4, bindAddress: "*", port: 8000),
+            ListenerRecord(pid: 20, ppid: 10, command: "b", family: .ipv4, bindAddress: "*", port: 8000),
+            ListenerRecord(pid: 10, ppid: 30, command: "a", family: .ipv4, bindAddress: "*", port: 8000),
+            ListenerRecord(pid: 40, ppid: 40, command: "d", family: .ipv4, bindAddress: "*", port: 8000),
+        ]
+        let groups = ListenerGrouper.group(records)
+        #expect(groups.map(\.memberPIDs) == [[10, 20, 30], [40]])
+        #expect(groups.map(\.rootCommand) == ["a", "d"])
+    }
+
     @Test func entryIDsAreUniqueForSharedPorts() {
         let a = ServerEntry(port: 9000, rootPID: 10, bindings: [], command: "a", framework: FrameworkGuess(name: "a", source: .runtime))
         let b = ServerEntry(port: 9000, rootPID: 20, bindings: [], command: "b", framework: FrameworkGuess(name: "b", source: .runtime))
