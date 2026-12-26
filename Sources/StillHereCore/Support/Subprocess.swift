@@ -29,10 +29,14 @@ public protocol CommandRunner: Sendable {
 /// background queue (so a full pipe cannot deadlock) and completion resumes a continuation.
 /// The process is terminated on timeout or task cancellation.
 public struct Subprocess: CommandRunner {
-    public init() {}
+    typealias Factory = @Sendable (String, [String], Pipe) -> any ChildProcess
+    private let makeChild: Factory
+
+    public init() { self.init(makeChild: FoundationChild.init) }
+    init(makeChild: @escaping Factory) { self.makeChild = makeChild }
 
     public func run(_ executable: String, _ arguments: [String], timeout: Duration = .seconds(5)) async throws -> CommandOutput {
-        let job = Job(executable: executable, arguments: arguments)
+        let job = Job(executable: executable, arguments: arguments, makeChild: makeChild)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 job.start(timeout: timeout, continuation: continuation)
@@ -43,10 +47,35 @@ public struct Subprocess: CommandRunner {
     }
 }
 
-/// Owns one `Process`. Mutable state sits behind a `Mutex`; the `Process` itself is only
-/// touched through calls Foundation documents as safe from any thread (`run` once,
-/// `terminate`, `isRunning`, and `terminationStatus` after exit), hence `@unchecked`.
-private final class Job: @unchecked Sendable {
+protocol ChildProcess: Sendable {
+    func start(onExit: @escaping @Sendable () -> Void) throws
+    func terminate()
+    var isRunning: Bool { get }
+    var terminationStatus: Int32 { get }
+}
+
+private final class FoundationChild: ChildProcess {
+    private let process = Process()
+
+    init(executable: String, arguments: [String], pipe: Pipe) {
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.standardOutput = pipe
+    }
+
+    func start(onExit: @escaping @Sendable () -> Void) throws {
+        process.terminationHandler = { _ in onExit() }
+        try process.run()
+    }
+
+    func terminate() { process.terminate() }
+    var isRunning: Bool { process.isRunning }
+    var terminationStatus: Int32 { process.terminationStatus }
+}
+
+private final class Job: Sendable {
     enum StopReason: Sendable { case timedOut, cancelled }
 
     private struct State {
@@ -56,20 +85,14 @@ private final class Job: @unchecked Sendable {
     }
 
     private let executable: String
-    private let process: Process
+    private let process: any ChildProcess
     private let pipe = Pipe()
     private let state = Mutex(State())
     private let output = Mutex(Data())
 
-    init(executable: String, arguments: [String]) {
+    init(executable: String, arguments: [String], makeChild: Subprocess.Factory) {
         self.executable = executable
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        self.process = process
-        process.standardOutput = pipe
+        process = makeChild(executable, arguments, pipe)
     }
 
     func start(timeout: Duration, continuation: CheckedContinuation<CommandOutput, any Error>) {
@@ -80,12 +103,12 @@ private final class Job: @unchecked Sendable {
         let group = DispatchGroup()
         group.enter() // termination
         group.enter() // stdout drained
-        process.terminationHandler = { [self] _ in
-            state.withLock { $0.finished = true }
-            group.leave()
-        }
         do {
-            try process.run()
+            // The group's notification retains the job until both exit and EOF.
+            try process.start { [weak self] in
+                self?.state.withLock { $0.finished = true }
+                group.leave()
+            }
         } catch {
             continuation.resume(throwing: SubprocessError.launchFailed(executable: executable, message: "\(error)"))
             return
@@ -108,7 +131,6 @@ private final class Job: @unchecked Sendable {
 
         group.notify(queue: .global(qos: .utility)) { [self] in
             timer.cancel()
-            process.terminationHandler = nil // breaks the Job -> Process -> handler cycle
             if let reason = state.withLock({ $0.stopReason }) {
                 continuation.resume(throwing: error(for: reason))
             } else {

@@ -30,7 +30,7 @@ import StillHereCore
         let model = ServerListModel(
             detector: FakeServerDetector(),
             sessionSource: FakeSessionSource(),
-            settings: SettingsStore(defaults: temp.defaults),
+            settings: SettingsStore(defaults: temp.defaults, findTerminals: { [.appleTerminal] }),
             signaller: ProcessSignaller(system: InertSignalSystem()),
             clock: FixedNow(SampleServers.referenceDate)
         )
@@ -45,7 +45,7 @@ import StillHereCore
         let model = ServerListModel(
             detector: FakeServerDetector(),
             sessionSource: FakeSessionSource([SampleSessions.claude, fresh]),
-            settings: SettingsStore(defaults: temp.defaults),
+            settings: SettingsStore(defaults: temp.defaults, findTerminals: { [.appleTerminal] }),
             signaller: ProcessSignaller(system: InertSignalSystem()),
             clock: FixedNow(SampleServers.referenceDate)
         )
@@ -121,7 +121,7 @@ import StillHereCore
     }
 
     private func idleModel(_ fixture: IdleFixture) -> ServerListModel {
-        ServerListModel(detector: fixture, sessionSource: fixture, settings: SettingsStore(defaults: temp.defaults),
+        ServerListModel(detector: fixture, sessionSource: fixture, settings: SettingsStore(defaults: temp.defaults, findTerminals: { [.appleTerminal] }),
                         signaller: ProcessSignaller(system: InertSignalSystem()), clock: FixedNow(SampleServers.referenceDate))
     }
 

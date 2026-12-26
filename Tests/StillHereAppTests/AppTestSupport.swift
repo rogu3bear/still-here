@@ -8,10 +8,13 @@ import StillHereCore
 /// dying also removes its port from the fake detector, like a real listener closing, or
 /// hands the port to `successor` when one is set (another process grabbing the port).
 nonisolated final class ScriptedSignalSystem: SignalSystem {
+    let ownPID: Int32 = 4242
+    let ownUID: UInt32 = 501
+
     struct State {
         var start: Date
         var name: String
-        var uid: UInt32 = getuid()
+        var uid: UInt32 = 501
         var alive = true
         var fatalSignals: Set<Int32>
         var successor: ServerEntry?
@@ -80,7 +83,7 @@ extension ServerListModel {
     ) -> ServerListModel {
         ServerListModel(
             detector: detector,
-            settings: SettingsStore(defaults: defaults.defaults),
+            settings: SettingsStore(defaults: defaults.defaults, findTerminals: { [.appleTerminal] }),
             signaller: ProcessSignaller(system: signalSystem),
             clock: FixedNow(SampleServers.referenceDate),
             stopTimeout: .milliseconds(300),

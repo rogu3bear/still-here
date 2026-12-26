@@ -122,3 +122,18 @@ enum Libproc {
         }
     }
 }
+
+/// All kernel reads required to build a snapshot or inspect a listener.
+struct ProcessReads: Sendable {
+    let allPIDs: @Sendable () -> [Int32]
+    let bsdInfo: @Sendable (Int32) -> Libproc.Lookup<Libproc.BSDInfo>
+    let executablePath: @Sendable (Int32) -> String?
+    let procArgs: @Sendable (Int32) -> [UInt8]?
+    let currentDirectory: @Sendable (Int32) -> String?
+
+    static let live = ProcessReads(
+        allPIDs: Libproc.allPIDs, bsdInfo: { Libproc.bsdInfo($0) },
+        executablePath: Libproc.executablePath, procArgs: Libproc.procArgs,
+        currentDirectory: Libproc.currentDirectory
+    )
+}
