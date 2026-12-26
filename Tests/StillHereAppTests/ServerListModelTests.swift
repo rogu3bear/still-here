@@ -140,6 +140,35 @@ import StillHereCore
         #expect(!model.probeRecords.values.contains { $0.key.port == 5173 })
     }
 
+    @Test func probeIdentitySurvivesScanFailureButRejectsReusedPIDAndRemovedRow() async {
+        let original = SampleServers.vite
+        let detector = FakeServerDetector(scenario: .init(entries: [original]))
+        let model = ServerListModel.make(detector, defaults: temp)
+        let success = ProbeResult(host: ProbeHosts.ipv6, status: 200)
+        await model.refresh(.timer)
+
+        detector.scenario.scanError = .commandFailed(executable: "fixture", status: 1)
+        await model.refresh(.timer)
+        model.apply(success, for: original.probeKey)
+        #expect(model.probe(for: original) == success)
+
+        var replacement = original
+        replacement.process?.startTime = SampleServers.referenceDate
+        #expect(original.id == replacement.id)
+        #expect(original.probeKey != replacement.probeKey)
+        detector.scenario = .init(entries: [replacement])
+        await model.refresh(.timer)
+        #expect(model.probeRecords.isEmpty)
+        model.apply(success, for: replacement.probeKey)
+        model.apply(ProbeResult(host: ProbeHosts.ipv6, status: 500), for: original.probeKey)
+        #expect(model.probe(for: replacement) == success)
+
+        detector.scenario = .init(entries: [])
+        await model.refresh(.timer)
+        model.apply(success, for: replacement.probeKey)
+        #expect(model.probeRecords.isEmpty)
+    }
+
     @Test func headerRefinesARuntimeGuess() async {
         var node = SampleServers.vite
         node.framework = FrameworkGuess(name: "Node", source: .runtime)
