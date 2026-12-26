@@ -155,7 +155,7 @@ final class RecordingProber: HTTPProber {
         })
     }
 
-    @Test func sharedCheckoutAndParentsAreScopedToOneScan() async throws {
+    @Test func sharedCheckoutRefreshesEachScanAndParentsRefreshEachRow() async throws {
         let home = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: home) }
         let repo = home.appending(path: "repo")
@@ -174,17 +174,18 @@ final class RecordingProber: HTTPProber {
             ProcessDetails(pid: 13, ppid: 21, name: "node", cwd: home.path),
             ProcessDetails(pid: 20, name: "codex"),
             ProcessDetails(pid: 21, name: "claude"),
-        ])
+        ], misses: [20: [2]]) // Shared parent vanishes before the second sibling.
+
         let detector = DefaultServerDetector(listenerSource: listeners([10, 11, 12, 13]), inspector: inspector,
                                              prober: RecordingProber(), homeDirectory: home.path)
         let rows = try await detector.scan(config: .defaults)
         #expect(rows.map(\.port) == [3000, 3001, 3002, 3003])
         #expect(rows.prefix(2).map(\.framework.name) == ["Vite", "Python http.server"])
         #expect(rows.map { $0.git?.branch } == ["main", "main", nil, nil])
-        #expect(rows.map { $0.agent?.kind } == [.codex, .codex, nil, .claudeCode])
+        #expect(rows.map { $0.agent?.kind } == [.codex, nil, nil, .claudeCode])
         #expect(rows[2].isHidden)
         #expect(rows[2].project?.fullPath == src.path)
-        #expect(await inspector.requests[20] == 1)
+        #expect(await inspector.requests[20] == 2)
 
         try FileManager.default.removeItem(at: manifest)
         try "ref: refs/heads/next".write(to: head, atomically: true, encoding: .utf8)
@@ -193,7 +194,7 @@ final class RecordingProber: HTTPProber {
         #expect(changed[0].project?.fullPath == src.path)
         #expect(changed[0].git?.branch == "next")
         #expect(changed[0].agent?.kind == .claudeCode)
-        #expect(await inspector.requests[20] == 2)
+        #expect(await inspector.requests[20] == 4)
     }
 
     @Test func missingLauncherIsRetriedAndLivenessUsesEachServerStart() async throws {
