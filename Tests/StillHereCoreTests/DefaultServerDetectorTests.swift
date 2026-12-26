@@ -128,6 +128,7 @@ final class RecordingProber: HTTPProber {
     private actor CountingInspector: ProcessInspector {
         var table: [Int32: ProcessDetails]
         var requests: [Int32: Int] = [:]
+        var calls = 0
         let misses: [Int32: Set<Int>]
 
         init(_ processes: [ProcessDetails], misses: [Int32: Set<Int>] = [:]) {
@@ -138,6 +139,7 @@ final class RecordingProber: HTTPProber {
         func replace(_ process: ProcessDetails) { table[process.pid] = process }
 
         func details(for pids: [Int32]) async -> [Int32: ProcessDetails] {
+            calls += 1
             var result: [Int32: ProcessDetails] = [:]
             for pid in pids {
                 requests[pid, default: 0] += 1
@@ -212,12 +214,49 @@ final class RecordingProber: HTTPProber {
         #expect(await inspector.requests[20] == 4)
     }
 
+    @Test func portQueryPreservesGroupsAndSkipsUnrelatedProcesses() async throws {
+        func record(_ pid: Int32, parent: Int32? = nil, port: Int = 3000) -> ListenerRecord {
+            ListenerRecord(pid: pid, ppid: parent, command: "server", family: .ipv4,
+                           bindAddress: "127.0.0.1", port: port)
+        }
+        let source = StubListenerSource(records: [
+            record(30), record(11, parent: 10), record(20, port: 3001), record(10),
+            ListenerRecord(pid: 10, ppid: nil, command: "server", family: .ipv6, bindAddress: "::1", port: 3000),
+        ])
+        let inspector = CountingInspector([
+            ProcessDetails(pid: 10, name: "node"), ProcessDetails(pid: 11, name: "worker"),
+            ProcessDetails(pid: 20, name: "node"), ProcessDetails(pid: 30, name: "postgres"),
+        ])
+        let detector = DefaultServerDetector(listenerSource: source, inspector: inspector,
+                                             prober: RecordingProber(), homeDirectory: "/fixture")
+        let rules = Mutex(IgnoreConfiguration.defaults)
+        let query = ServerQuery(detector: detector, rules: { rules.withLock { $0 } })
+        #expect(try await query.entries(.init(port: 4999)).isEmpty)
+        #expect(await inspector.calls == 0)
+
+        let rows = try await query.entries(.init(includeHidden: true, port: 3000))
+        #expect(await inspector.requests == [10: 1, 11: 1, 30: 1])
+        #expect(rows.map(\.rootPID) == [10, 30])
+        #expect(rows.first?.workerPIDs == [11])
+        #expect(rows.first?.bindings.count == 2)
+        let all = try await query.entries(.init(includeHidden: true))
+        #expect(all.map(\.rootPID) == [10, 30, 20])
+        #expect(rows == all.filter { $0.port == 3000 })
+        #expect(try await query.entries(.init(port: 3000)).map(\.rootPID) == [10])
+        rules.withLock { $0 = .none }
+        #expect(try await query.entries(.init(port: 3000)).map(\.rootPID) == [10, 30])
+    }
+
     @Test func scanErrorsPropagate() async {
         struct Failing: ListenerSource {
             func listeners() async throws -> [ListenerRecord] { throw DetectionError.commandFailed(executable: "lsof", status: 9) }
         }
-        let detector = DefaultServerDetector(listenerSource: Failing(), inspector: StubInspector(table: [:]), prober: RecordingProber())
+        let detector = DefaultServerDetector(listenerSource: Failing(), inspector: StubInspector(table: [:]),
+                                             prober: RecordingProber(), homeDirectory: "/fixture")
         await #expect(throws: DetectionError.self) { try await detector.scan(config: .defaults) }
+        await #expect(throws: DetectionError.self) {
+            try await ServerQuery(detector: detector).entries(.init(port: 3000))
+        }
     }
 
     @Test func fakeDetectorServesScenario() async throws {

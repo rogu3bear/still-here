@@ -41,7 +41,7 @@ public struct ServerQuery: Sendable {
     }
 
     public func entries(_ filter: Filter = .init()) async throws -> [ServerEntry] {
-        try await detector.scan(config: rules()).filter(filter.matches)
+        try await detector.scan(config: rules(), port: filter.port).filter(filter.matches)
     }
 
     /// Filtered entries in port order, each with its probe when `probe` is true.

@@ -31,7 +31,15 @@ public actor DefaultServerDetector: ServerDetector {
     }
 
     public func scan(config: IgnoreConfiguration) async throws -> [ServerEntry] {
-        let groups = ListenerGrouper.group(try await listenerSource.listeners())
+        try await scan(config: config, port: nil)
+    }
+
+    public func scan(config: IgnoreConfiguration, port: Int?) async throws -> [ServerEntry] {
+        let records = try await listenerSource.listeners()
+        // Worker trees and bindings are grouped independently on each port.
+        let matches = port.map { target in records.filter { $0.port == target } } ?? records
+        guard !matches.isEmpty else { return [] }
+        let groups = ListenerGrouper.group(matches)
         let details = await inspector.details(for: groups.flatMap(\.memberPIDs))
         // Snapshot display facts once per exact cwd, only for this invocation.
         var cache: [Data: DirectoryFacts] = [:]
