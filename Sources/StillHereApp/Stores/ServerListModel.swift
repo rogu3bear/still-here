@@ -31,6 +31,7 @@ final class ServerListModel {
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
     @ObservationIgnored private var probes = ProbeScheduler()
+    @ObservationIgnored private var currentProbeKeys: [ServerEntry.ID: ServerEntry.ProbeKey] = [:]
     @ObservationIgnored private var observedSettings: ObservedSettings?
 
     init(
@@ -178,19 +179,22 @@ final class ServerListModel {
         if overview != sessionOverview { sessionOverview = overview }
         do {
             let entries = try await detector.scan(config: settings.ignoreConfiguration)
-            if entries != servers { servers = entries }
+            if entries != servers {
+                servers = entries
+                updateProbeKeys()
+            }
             stopFlow.prune(keeping: servers)
             lastError = nil
             lastRefreshed = clock.now
-            dropStaleProbes()
         } catch {
             lastError = Self.describe(error) // keep the previous list
         }
     }
 
-    private func dropStaleProbes() {
-        let current = Dictionary(uniqueKeysWithValues: servers.map { ($0.id, $0.probeKey) })
-        let kept = probeRecords.filter { current[$0.key] == $0.value.key }
+    /// Use the same process identities for pruning and for probes that finish after this scan.
+    private func updateProbeKeys() {
+        currentProbeKeys = Dictionary(uniqueKeysWithValues: servers.map { ($0.id, $0.probeKey) })
+        let kept = probeRecords.filter { currentProbeKeys[$0.key] == $0.value.key }
         if kept.count != probeRecords.count { probeRecords = kept }
     }
 
@@ -211,8 +215,9 @@ final class ServerListModel {
 
     /// Stores a probe only if the port still belongs to the process that was probed.
     func apply(_ result: ProbeResult, for key: ServerEntry.ProbeKey) {
-        guard servers.contains(where: { $0.probeKey == key }) else { return }
-        probeRecords[key.entryID] = ProbeRecord(key: key, result: result, probedAt: clock.now)
+        let id = key.entryID
+        guard currentProbeKeys[id] == key else { return }
+        probeRecords[id] = ProbeRecord(key: key, result: result, probedAt: clock.now)
     }
 
     static func describe(_ error: any Error) -> String {
