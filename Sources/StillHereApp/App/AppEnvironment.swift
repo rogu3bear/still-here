@@ -61,6 +61,8 @@ struct AppStores {
 
 /// Signals nothing: every PID is reported as gone.
 nonisolated struct InertSignalSystem: SignalSystem {
+    let ownPID: Int32 = 4242
+    let ownUID: UInt32 = 501
     func send(_ signal: Int32, to pid: Int32) -> Int32 { ESRCH }
     func isAlive(_ pid: Int32) -> Bool { false }
     func lookup(_ pid: Int32) -> ProcessLookup { .notFound }

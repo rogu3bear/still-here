@@ -45,7 +45,7 @@ final class RecordingProber: HTTPProber {
                                    executablePath: "/opt/homebrew/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python",
                                    argv: ["Python", "-m", "http.server", "8765"], cwd: site.path),
             70_050: ProcessDetails(pid: 70_050, name: "postgres", executablePath: "/opt/homebrew/bin/postgres", cwd: "/opt/homebrew/var/postgresql@17"),
-            70_040: ProcessDetails(pid: 70_040, name: "Python", argv: ["python3", "-m", "flask", "run"], cwd: "/Users/nobody/api"),
+            70_040: ProcessDetails(pid: 70_040, name: "Python", argv: ["python3", "-m", "flask", "run"], cwd: home.appending(path: "api").path),
         ])
         let prober = RecordingProber()
         let detector = DefaultServerDetector(

@@ -104,7 +104,8 @@ enum SessionTable {
     static let headers = ["AGENT", "PID", "UP", "CHECKOUT", "BRANCH", "SERVERS"]
 
     static func render(_ reports: [SessionReport], output: Output) -> [String] {
-        let rows = reports.map(cells)
+        let home = NSHomeDirectory()
+        let rows = reports.map { cells($0, home: home) }
         var widths = headers.map(\.count)
         for row in rows { for (column, cell) in row.enumerated() { widths[column] = max(widths[column], cell.count) } }
         func format(_ cells: [String]) -> String {
@@ -117,8 +118,7 @@ enum SessionTable {
         }
     }
 
-    static func cells(_ report: SessionReport) -> [String] {
-        let home = NSHomeDirectory()
+    static func cells(_ report: SessionReport, home: String) -> [String] {
         func short(_ path: String) -> String { path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path }
         var agent = report.parentSessionPID.map { "\(report.agent) (worker of \($0))" } ?? report.agent
         if let reason = report.roleReason { agent += " (\(reason))" }

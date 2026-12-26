@@ -94,13 +94,17 @@ public struct ProcessTable: Sendable {
     /// can't be told apart by path) and for agent processes (to derive their role and
     /// whether they are an app server).
     public static func snapshot(uid: UInt32 = getuid()) -> ProcessTable {
+        snapshot(uid: uid, reads: .live)
+    }
+
+    static func snapshot(uid: UInt32, reads: ProcessReads) -> ProcessTable {
         var records: [ProcessRecord] = []
-        for pid in Libproc.allPIDs() {
-            guard case .found(let info) = Libproc.bsdInfo(pid), info.uid == uid else { continue }
-            let path = Libproc.executablePath(pid)
+        for pid in reads.allPIDs() {
+            guard case .found(let info) = reads.bsdInfo(pid), info.uid == uid else { continue }
+            let path = reads.executablePath(pid)
             var argv: [String]?
             func loadArgv() -> [String] {
-                if argv == nil { argv = Libproc.procArgs(pid).flatMap(ProcArgsParser.parse)?.argv ?? [] }
+                if argv == nil { argv = reads.procArgs(pid).flatMap(ProcArgsParser.parse)?.argv ?? [] }
                 return argv ?? []
             }
             let kind = AgentMarkers.kind(name: info.name, executablePath: path, argv: info.name == "node" ? loadArgv() : [])

@@ -43,8 +43,7 @@ import StillHereCore
     }
 
     @Test func alignsColumnsWithoutColorWhenNotATerminal() {
-        var output = Output()
-        output.useColor = false
+        let output = Output(isTerminal: false, inputIsTerminal: false, useColor: false)
         let lines = ServerTable.render([report(SampleServers.vite), report(SampleServers.next)], output: output)
         #expect(lines.count == 3)
         #expect(lines[0].hasPrefix("URL"))
@@ -61,8 +60,7 @@ import StillHereCore
 
 @Suite struct CommandDispatchTests {
     @Test func usageErrorsExitTwoAndUnknownCommandsAreRejected() async {
-        var output = Output()
-        output.useColor = false
+        let output = Output(isTerminal: false, inputIsTerminal: false, useColor: false)
         #expect(await StillHereCLI.run(["frobnicate"], output: output) == 2)
         #expect(await StillHereCLI.run(["stop"], output: output) == 2)
         #expect(await StillHereCLI.run(["wait", "notaport"], output: output) == 2)
@@ -109,11 +107,11 @@ import StillHereCore
     @Test func tableMarksWorkersAndShortensHome() {
         let report = SessionReport(
             session: AgentSession(pid: 9, kind: .claudeCode, startTime: t0,
-                                  checkouts: [GitContext(checkoutRoot: NSHomeDirectory() + "/dev/web", branch: "x")],
+                                  checkouts: [GitContext(checkoutRoot: "/fixture/dev/web", branch: "x")],
                                   parentSessionPID: 7),
             servers: [], collisions: [], now: t0.addingTimeInterval(90)
         )
-        let cells = SessionTable.cells(report)
+        let cells = SessionTable.cells(report, home: "/fixture")
         #expect(cells[0] == "Claude Code (worker of 7)")
         #expect(cells[2] == "1m")
         #expect(cells[3] == "~/dev/web")

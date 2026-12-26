@@ -90,3 +90,19 @@ import Testing
         #expect(result == [100])
     }
 }
+
+enum ProcessFixture {
+    static let pid: Int32 = 4242
+    static let uid: UInt32 = 501
+    static let start = Date(timeIntervalSince1970: 1_700_000_000)
+    static let reads = ProcessReads(
+        allPIDs: { Array(4242...4255) },
+        bsdInfo: { id in
+            guard (4242...4254).contains(id) else { return .notFound }
+            return .found(.init(ppid: 42, uid: id == 4254 ? 502 : uid, name: "node", startTime: start))
+        },
+        executablePath: { _ in "/fixture/bin/node" },
+        procArgs: { _ in [2, 0, 0, 0] + Array("/bin/node\0node\0app.js\0".utf8) },
+        currentDirectory: { _ in "/fixture/project" }
+    )
+}

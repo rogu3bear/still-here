@@ -8,7 +8,7 @@ import StillHereCore
     let temp = TemporaryDefaults()
 
     @Test func defaults() {
-        let settings = SettingsStore(defaults: temp.defaults)
+        let settings = SettingsStore(defaults: temp.defaults, findTerminals: { [.appleTerminal] })
         #expect(settings.refreshInterval == 5)
         #expect(!settings.showHiddenServers)
         #expect(settings.probeHTTP)
@@ -17,7 +17,7 @@ import StillHereCore
     }
 
     @Test func roundTrip() {
-        let settings = SettingsStore(defaults: temp.defaults)
+        let settings = SettingsStore(defaults: temp.defaults, findTerminals: { [.appleTerminal] })
         settings.refreshInterval = 10
         settings.showHiddenServers = true
         settings.probeHTTP = false
@@ -32,7 +32,7 @@ import StillHereCore
         settings.removeProcessName("postgres")
         settings.removePort(5432)
 
-        let reloaded = SettingsStore(defaults: temp.defaults)
+        let reloaded = SettingsStore(defaults: temp.defaults, findTerminals: { [.appleTerminal] })
         #expect(reloaded.refreshInterval == 10)
         #expect(reloaded.showHiddenServers)
         #expect(!reloaded.probeHTTP)
@@ -48,11 +48,11 @@ import StillHereCore
 
     @Test func invalidStoredIntervalFallsBackToDefault() {
         temp.defaults.set(7.0, forKey: SettingsStore.Key.refreshInterval)
-        #expect(SettingsStore(defaults: temp.defaults).refreshInterval == 5)
+        #expect(SettingsStore(defaults: temp.defaults, findTerminals: { [.appleTerminal] }).refreshInterval == 5)
     }
 
     @Test func resetRestoresOnlyTheIgnoreRules() {
-        let settings = SettingsStore(defaults: temp.defaults)
+        let settings = SettingsStore(defaults: temp.defaults, findTerminals: { [.appleTerminal] })
         settings.refreshInterval = 30
         settings.hideSystemExecutables = false
         settings.addProcessName("node")
@@ -61,7 +61,7 @@ import StillHereCore
 
         #expect(settings.ignoreConfiguration == .defaults)
         #expect(settings.refreshInterval == 30)
-        #expect(SettingsStore(defaults: temp.defaults).ignoreConfiguration == .defaults)
+        #expect(SettingsStore(defaults: temp.defaults, findTerminals: { [.appleTerminal] }).ignoreConfiguration == .defaults)
     }
 
     @Test func launchAtLoginIsReadFromTheSystemNotStored() {
@@ -83,13 +83,32 @@ import StillHereCore
         #expect(controller.isOn)
     }
 
+    @Test func terminalRefreshUsesTheInjectedInventory() {
+        let alternative = TerminalApp(bundleID: "example.terminal", name: "Fixture")
+        final class Inventory {
+            var installed: [TerminalApp] = []
+        }
+        let inventory = Inventory()
+        inventory.installed = [alternative, .appleTerminal]
+        let settings = SettingsStore(defaults: temp.defaults, findTerminals: { inventory.installed })
+        #expect(settings.automaticTerminal == alternative)
+        settings.terminalBundleID = alternative.bundleID
+        inventory.installed = [.appleTerminal]
+        settings.refreshInstalledTerminals()
+        #expect(settings.terminal == .appleTerminal)
+        #expect(settings.terminalBundleID == alternative.bundleID)
+    }
+
     @Test func terminalChoicePersistsAndFallsBackWhenUninstalled() {
-        let settings = SettingsStore(defaults: temp.defaults)
+        let alternative = TerminalApp(bundleID: "example.terminal", name: "Fixture")
+        let installed = [alternative, .appleTerminal]
+        let settings = SettingsStore(defaults: temp.defaults, findTerminals: { installed })
         #expect(settings.terminalBundleID == nil)
+        #expect(settings.automaticTerminal == alternative)
         #expect(settings.terminal == settings.automaticTerminal)
 
         settings.terminalBundleID = TerminalApp.appleTerminal.bundleID
-        #expect(SettingsStore(defaults: temp.defaults).terminal == .appleTerminal)
+        #expect(SettingsStore(defaults: temp.defaults, findTerminals: { installed }).terminal == .appleTerminal)
 
         settings.terminalBundleID = "com.example.not-installed"
         #expect(settings.terminal == settings.automaticTerminal)

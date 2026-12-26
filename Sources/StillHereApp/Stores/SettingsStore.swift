@@ -58,7 +58,10 @@ final class SettingsStore {
         didSet { defaults.set(ports, forKey: Key.ports) }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    @ObservationIgnored private let findTerminals: @MainActor () -> [TerminalApp]
+
+    init(defaults: UserDefaults = .standard, findTerminals: @escaping @MainActor () -> [TerminalApp] = TerminalApp.findInstalled) {
+        self.findTerminals = findTerminals
         self.defaults = defaults
         let stored = defaults.object(forKey: Key.refreshInterval) as? Double
         refreshInterval = stored.flatMap { Self.refreshIntervals.contains($0) ? $0 : nil }
@@ -66,7 +69,7 @@ final class SettingsStore {
         showHiddenServers = defaults.object(forKey: Key.showHiddenServers) as? Bool ?? false
         probeHTTP = defaults.object(forKey: Key.probeHTTP) as? Bool ?? true
         terminalBundleID = defaults.string(forKey: Key.terminalBundleID)
-        installedTerminals = TerminalApp.findInstalled()
+        installedTerminals = findTerminals()
         let saved = IgnoreConfiguration(stored: { defaults.object(forKey: $0) })
         hideSystemExecutables = saved.hideSystemExecutables
         hideRootCwdDaemons = saved.hideRootCwdDaemons
@@ -82,7 +85,7 @@ final class SettingsStore {
     var automaticTerminal: TerminalApp { TerminalApp.resolve(preferred: nil, among: installedTerminals) }
 
     func refreshInstalledTerminals() {
-        let found = TerminalApp.findInstalled()
+        let found = findTerminals()
         if found != installedTerminals { installedTerminals = found }
     }
 

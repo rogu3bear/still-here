@@ -224,10 +224,10 @@ import Testing
         #expect(table.descendants(of: 5).count <= 2)
     }
 
-    @Test func liveSnapshotSeesThisProcess() {
-        let table = ProcessTable.snapshot()
-        #expect(table.records[getpid()] != nil)
-        #expect(table.records.count > 10)
+    @Test func snapshotIncludesFixtureAndFiltersMissingAndForeignPIDs() {
+        let table = ProcessTable.snapshot(uid: ProcessFixture.uid, reads: ProcessFixture.reads)
+        #expect(table.records[ProcessFixture.pid]?.startTime == ProcessFixture.start)
+        #expect(table.records.keys.sorted() == Array(4242...4253))
     }
 }
 

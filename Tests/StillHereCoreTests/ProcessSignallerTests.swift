@@ -203,19 +203,35 @@ final class FakeSignalSystem: SignalSystem {
         #expect(system.sent.isEmpty)
     }
 
-    @Test func darwinSystemSeesThisProcess() {
-        let system = DarwinSignalSystem()
-        let pid = getpid()
+    @Test func darwinSystemDistinguishesPermissionFromExit() {
+        let system = DarwinSignalSystem(identity: { (99, 501) }, reads: ProcessFixture.reads) { pid, signal in
+            #expect(signal == 0)
+            return pid == 42 ? EPERM : ESRCH
+        }
+        #expect(system.isAlive(42))
+        #expect(!system.isAlive(43))
+        #expect(system.send(0, to: 42) == EPERM)
+        #expect(system.send(0, to: 43) == ESRCH)
+    }
+
+    @Test func darwinSystemRecognizesInjectedIdentity() {
+        let pid = ProcessFixture.pid
+        let system = DarwinSignalSystem(identity: { (pid, ProcessFixture.uid) }, reads: ProcessFixture.reads) { target, signal in
+            #expect(target == pid)
+            #expect(signal == 0)
+            return 0
+        }
         #expect(system.isAlive(pid))
         #expect(system.ownPID == pid)
-        #expect(system.ownUID == getuid())
+        #expect(system.ownUID == ProcessFixture.uid)
         guard case .found(let live) = system.lookup(pid) else {
             Issue.record("no identity for own pid")
             return
         }
+        #expect(live.startTime == ProcessFixture.start)
         #expect(live.startTime < Date())
-        #expect(live.uid == getuid())
-        #expect(!live.name.isEmpty)
+        #expect(live.uid == ProcessFixture.uid)
+        #expect(live.name == "node")
         #expect(system.send(0, to: pid) == 0)
         // The signaller never targets its own process, even with a matching identity.
         let me = SignalTarget(pid: pid, name: live.name, startTime: live.startTime)
