@@ -1,5 +1,52 @@
 import Foundation
 
+/// A per-refresh lookup for the two ways a session can own a server.
+/// Index the listeners, so even a session with many descendants needs no copy of its PID set.
+public struct SessionServerIndex: Sendable {
+    private var byRoot: [Int32: [Int]] = [:]
+    private var byLauncher: [Int32: [(root: Int32, port: Int)]] = [:]
+
+    public init(_ servers: [ServerEntry]) {
+        for server in servers {
+            byRoot[server.rootPID, default: []].append(server.port)
+            if let launcher = server.agent?.launcherPID {
+                byLauncher[launcher, default: []].append((server.rootPID, server.port))
+            }
+        }
+    }
+
+    /// Count rows, including separate listeners sharing a port.
+    public func count(for session: AgentSession) -> Int {
+        var count = 0
+        forEachPort(for: session) { _ in count += 1 }
+        return count
+    }
+
+    fileprivate func ports(for session: AgentSession) -> [Int] {
+        var ports = Set<Int>()
+        forEachPort(for: session) { ports.insert($0) }
+        return ports.sorted()
+    }
+
+    private func forEachPort(for session: AgentSession, _ visit: (Int) -> Void) {
+        if byRoot.isEmpty { return }
+        // A single session can have far more descendants than there are listeners.
+        if session.memberPIDs.count > byRoot.count {
+            for (pid, ports) in byRoot where session.memberPIDs.contains(pid) {
+                for port in ports { visit(port) }
+            }
+        } else {
+            for pid in session.memberPIDs {
+                for port in byRoot[pid] ?? [] { visit(port) }
+            }
+        }
+        // Launcher attribution can overlap membership. Count each matching row only once.
+        for server in byLauncher[session.pid] ?? [] where !session.memberPIDs.contains(server.root) {
+            visit(server.port)
+        }
+    }
+}
+
 /// An agent session as the CLI and MCP server report it.
 public struct SessionReport: Sendable, Hashable, Encodable {
     public var pid: Int32
@@ -19,6 +66,15 @@ public struct SessionReport: Sendable, Hashable, Encodable {
     public var collidesIn: [String]
 
     public init(session: AgentSession, servers: [ServerEntry], collisions: [SessionCollision], now: Date) {
+        self.init(
+            session: session,
+            ports: Set(servers.filter(session.owns).map(\.port)).sorted(),
+            collidesIn: collisions.filter { $0.sessionPIDs.contains(session.pid) }.map(\.checkout.checkoutRoot),
+            now: now
+        )
+    }
+
+    fileprivate init(session: AgentSession, ports: [Int], collidesIn: [String], now: Date) {
         pid = session.pid
         agent = session.kind.displayName
         kind = session.kind.slug
@@ -28,8 +84,8 @@ public struct SessionReport: Sendable, Hashable, Encodable {
         parentSessionPID = session.parentSessionPID
         role = session.role.label
         if case .reviewer(let reason) = session.role { roleReason = reason } else { roleReason = nil }
-        self.servers = Array(Set(servers.filter(session.owns).map(\.port))).sorted()
-        collidesIn = collisions.filter { $0.sessionPIDs.contains(session.pid) }.map(\.checkout.checkoutRoot)
+        servers = ports
+        self.collidesIn = collidesIn
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -99,8 +155,19 @@ public struct SessionOverview: Sendable, Hashable {
     }
 
     public func reports(servers: [ServerEntry], includeIdle: Bool, now: Date = Date()) -> [SessionReport] {
-        sessions
-            .filter { includeIdle || !$0.isIdle }
-            .map { SessionReport(session: $0, servers: servers, collisions: collisions, now: now) }
+        let selected = includeIdle ? sessions : active
+        guard !selected.isEmpty else { return [] }
+        let index = SessionServerIndex(servers)
+        var paths: [Int32: [String]] = [:]
+        for collision in collisions {
+            // The single-report path includes each collision once, even with repeated PIDs.
+            for pid in Set(collision.sessionPIDs) {
+                paths[pid, default: []].append(collision.checkout.checkoutRoot)
+            }
+        }
+        return selected.map { session in
+            SessionReport(session: session, ports: index.ports(for: session),
+                          collidesIn: paths[session.pid] ?? [], now: now)
+        }
     }
 }

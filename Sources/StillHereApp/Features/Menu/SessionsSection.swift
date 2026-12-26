@@ -11,10 +11,15 @@ struct SessionsSection: View {
         let ordered = overview.displayOrder
         if !ordered.isEmpty {
             DisclosureGroup(isExpanded: $isExpanded) {
+                let index = SessionServerIndex(model.servers)
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(ordered, id: \.session.pid) { item in
-                        SessionRow(session: item.session, partners: overview.collisionPartners(of: item.session))
-                            .padding(.leading, CGFloat(min(item.depth, 3)) * 14)
+                        SessionRow(
+                            session: item.session,
+                            partners: overview.collisionPartners(of: item.session),
+                            serverCount: index.count(for: item.session)
+                        )
+                        .padding(.leading, CGFloat(min(item.depth, 3)) * 14)
                     }
                 }
                 .padding(.vertical, 4)
@@ -46,6 +51,7 @@ struct SessionsSection: View {
 struct SessionRow: View {
     let session: AgentSession
     let partners: [Int32]
+    let serverCount: Int
 
     @Environment(ServerListModel.self) private var model
 
@@ -108,8 +114,7 @@ struct SessionRow: View {
         } else {
             parts.append("PID \(session.pid)")
         }
-        let servers = model.servers.filter(session.owns).count
-        if servers > 0 { parts.append(servers == 1 ? "1 server" : "\(servers) servers") }
+        if serverCount > 0 { parts.append(serverCount == 1 ? "1 server" : "\(serverCount) servers") }
         return parts.joined(separator: " · ")
     }
 
