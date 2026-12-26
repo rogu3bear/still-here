@@ -54,6 +54,9 @@ final class ServerListModel {
     private(set) var lastError: String?
     private(set) var isRefreshing = false
     private(set) var lastRefreshed: Date?
+    /// A closed-menu check verified the count only. Keep cached rows read-only
+    /// until a full scan refreshes the metadata, even if opening the menu fails.
+    private(set) var metadataDeferred = false
     /// Set by the panel; probes only run while someone can see them.
     var isPanelOpen = false
 
@@ -65,6 +68,8 @@ final class ServerListModel {
     @ObservationIgnored private let sessionSource: any SessionSource
     @ObservationIgnored private let clock: any NowProvider
     @ObservationIgnored private var scanTask: Task<Void, Never>?
+    @ObservationIgnored private var fullScanRequested = false
+    @ObservationIgnored private var lastScanSettings: ObservedSettings?
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
     @ObservationIgnored private var probes = ProbeScheduler()
     @ObservationIgnored private var observedSettings: ObservedSettings?
@@ -184,42 +189,80 @@ final class ServerListModel {
     /// Scans (coalesced: at most one scan in flight) and then probes stale visible rows
     /// while the panel is open.
     func refresh(_ reason: RefreshReason) async {
-        await scan()
-        if isPanelOpen, settings.probeHTTP {
+        let closedTimer = reason == .timer && !isPanelOpen
+        await scan(closedTimer: closedTimer)
+        if !closedTimer, isPanelOpen, settings.probeHTTP, lastError == nil, !metadataDeferred,
+           lastScanSettings == currentObservedSettings() {
             await probeStaleEntries(force: reason == .manual)
         }
     }
 
-    private func scan() async {
+    private func scan(closedTimer: Bool) async {
+        if !closedTimer { fullScanRequested = true }
         if let scanTask {
             await scanTask.value
             return
         }
-        let task = Task { await performScan() }
+        let task = Task {
+            isRefreshing = true
+            defer {
+                isRefreshing = false
+                fullScanRequested = false
+                scanTask = nil
+            }
+            var rules: ObservedSettings
+            repeat {
+                rules = currentObservedSettings()
+                await performScan(rules)
+            } while rules != currentObservedSettings()
+        }
         scanTask = task
         await task.value
-        if scanTask == task { scanTask = nil }
     }
 
-    private func performScan() async {
-        isRefreshing = true
-        defer { isRefreshing = false }
+    private func readSessions() async -> SessionOverview {
         // Sessions only seconds old (one-shot `claude -p` helpers) would flicker in and out.
         let now = clock.now
         let settled = await sessionSource.sessions().filter {
             now.timeIntervalSince($0.startTime) >= SessionScanner.minimumCollisionAge
         }
-        let overview = SessionOverview(sessions: settled, now: now)
-        if overview != sessionOverview { sessionOverview = overview }
+        return SessionOverview(sessions: settled, now: now)
+    }
+
+    private func performScan(_ rules: ObservedSettings) async {
         do {
-            let entries = try await detector.scan(config: settings.ignoreConfiguration)
+            var changed: [ServerEntry]?
+            if !fullScanRequested, !isPanelOpen, lastError == nil, lastScanSettings == rules,
+               let idle = detector as? any IdleServerDetector {
+                metadataDeferred = true
+                do {
+                    changed = try await idle.scanForChanges(config: rules.config, previous: servers)
+                } catch {
+                    if !fullScanRequested, !isPanelOpen { throw error }
+                }
+                if changed == nil, !fullScanRequested, !isPanelOpen { return }
+            }
+            let overview = await readSessions()
+            // A full request may have joined while reading listeners or sessions.
+            let entries: [ServerEntry]
+            if let changed, !fullScanRequested, !isPanelOpen {
+                entries = changed
+            } else {
+                entries = try await detector.scan(config: rules.config)
+            }
+            // The enclosing loop retries changed rules. Never publish the obsolete pass.
+            guard currentObservedSettings() == rules else { return }
+            if overview != sessionOverview { sessionOverview = overview }
             if entries != servers {
                 snapshot = Snapshot(entries, previous: snapshot)
             }
             stopFlow.prune(keeping: servers)
+            lastScanSettings = rules
+            metadataDeferred = false
             lastError = nil
             lastRefreshed = clock.now
         } catch {
+            guard currentObservedSettings() == rules else { return }
             lastError = Self.describe(error) // keep the previous list
         }
     }

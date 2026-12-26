@@ -157,6 +157,49 @@ final class RecordingProber: HTTPProber {
         })
     }
 
+    @Test func idleCheckReadsRootsButDefersUnchangedAncestry() async throws {
+        let inspector = CountingInspector([
+            ProcessDetails(pid: 10, ppid: 20, name: "node", startTime: Date(timeIntervalSince1970: 50)),
+            ProcessDetails(pid: 20, name: "codex"),
+        ])
+        let detector = DefaultServerDetector(listenerSource: listeners([10]), inspector: inspector,
+                                             prober: RecordingProber(), homeDirectory: "/fixture")
+        let rows = try await detector.scan(config: .defaults)
+        await inspector.replace(ProcessDetails(pid: 20, name: "claude"))
+        #expect(try await detector.scanForChanges(config: .defaults, previous: rows) == nil)
+        #expect(await inspector.requests == [10: 2, 20: 1])
+        let reopened = try await detector.scan(config: .defaults)
+        #expect(reopened.first?.agent?.kind == .claudeCode)
+
+        await inspector.replace(ProcessDetails(pid: 10, ppid: 20, name: "node", startTime: Date(timeIntervalSince1970: 60)))
+        let replacement = try await detector.scanForChanges(config: .defaults, previous: reopened)
+        #expect(replacement?.first?.probeKey != reopened.first?.probeKey)
+        #expect(await inspector.requests == [10: 4, 20: 3])
+        await inspector.replace(ProcessDetails(pid: 10, name: "postgres"))
+        let hidden = try await detector.scanForChanges(config: .defaults, previous: rows)
+        #expect(hidden?.first?.isHidden == true)
+    }
+
+    @Test func idleCheckDetectsChangedGroupsAndEmptyLists() async throws {
+        let detector = DefaultServerDetector(listenerSource: listeners([10]), inspector: StubInspector(table: [:]),
+                                             prober: RecordingProber(), homeDirectory: "/fixture")
+        let rows = try await detector.scan(config: .defaults)
+        #expect(try await detector.scanForChanges(config: .defaults, previous: []) == rows)
+        let mutations: [(inout ServerEntry) -> Void] = [
+            { $0.port += 1 }, { $0.rootPID += 1 }, { $0.command = "other" },
+            { $0.workerPIDs = [11] }, { $0.bindings = [] },
+        ]
+        for mutate in mutations {
+            var old = rows
+            mutate(&old[0])
+            #expect(try await detector.scanForChanges(config: .defaults, previous: old) == rows)
+        }
+        let empty = DefaultServerDetector(listenerSource: listeners([]), inspector: StubInspector(table: [:]),
+                                          prober: RecordingProber(), homeDirectory: "/fixture")
+        #expect(try await empty.scanForChanges(config: .defaults, previous: rows) == [])
+        #expect(try await empty.scanForChanges(config: .defaults, previous: []) == nil)
+    }
+
     @Test func sharedCheckoutRefreshesEachScanAndParentsRefreshEachRow() async throws {
         let home = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: home) }
