@@ -125,6 +125,93 @@ final class RecordingProber: HTTPProber {
         #expect(hidden.filter(\.isStoppable).map(\.port) == [4173])
     }
 
+    private actor CountingInspector: ProcessInspector {
+        var table: [Int32: ProcessDetails]
+        var requests: [Int32: Int] = [:]
+        let misses: [Int32: Set<Int>]
+
+        init(_ processes: [ProcessDetails], misses: [Int32: Set<Int>] = [:]) {
+            table = Dictionary(uniqueKeysWithValues: processes.map { ($0.pid, $0) })
+            self.misses = misses
+        }
+
+        func replace(_ process: ProcessDetails) { table[process.pid] = process }
+
+        func details(for pids: [Int32]) async -> [Int32: ProcessDetails] {
+            var result: [Int32: ProcessDetails] = [:]
+            for pid in pids {
+                requests[pid, default: 0] += 1
+                if misses[pid]?.contains(requests[pid, default: 0]) == true { continue }
+                result[pid] = table[pid]
+            }
+            return result
+        }
+    }
+
+    private func listeners(_ pids: [Int32]) -> StubListenerSource {
+        StubListenerSource(records: pids.enumerated().map { index, pid in
+            ListenerRecord(pid: pid, ppid: nil, command: "server", family: .ipv4,
+                           bindAddress: "127.0.0.1", port: 3000 + index)
+        })
+    }
+
+    @Test func sharedCheckoutRefreshesEachScanAndParentsRefreshEachRow() async throws {
+        let home = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let repo = home.appending(path: "repo")
+        let src = repo.appending(path: "src")
+        let head = repo.appending(path: ".git/HEAD")
+        let manifest = repo.appending(path: "package.json")
+        try FileManager.default.createDirectory(at: head.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
+        try "ref: refs/heads/main".write(to: head, atomically: true, encoding: .utf8)
+        try #"{"dependencies":{"vite":"6"}}"#.write(to: manifest, atomically: true, encoding: .utf8)
+
+        let inspector = CountingInspector([
+            ProcessDetails(pid: 10, ppid: 20, name: "node", cwd: src.path),
+            ProcessDetails(pid: 11, ppid: 20, name: "python", argv: ["python", "-m", "http.server"], cwd: src.path),
+            ProcessDetails(pid: 12, ppid: 20, name: "postgres", cwd: src.path),
+            ProcessDetails(pid: 13, ppid: 21, name: "node", cwd: home.path),
+            ProcessDetails(pid: 20, name: "codex"),
+            ProcessDetails(pid: 21, name: "claude"),
+        ], misses: [20: [2]]) // Shared parent vanishes before the second sibling.
+
+        let detector = DefaultServerDetector(listenerSource: listeners([10, 11, 12, 13]), inspector: inspector,
+                                             prober: RecordingProber(), homeDirectory: home.path)
+        let rows = try await detector.scan(config: .defaults)
+        #expect(rows.map(\.port) == [3000, 3001, 3002, 3003])
+        #expect(rows.prefix(2).map(\.framework.name) == ["Vite", "Python http.server"])
+        #expect(rows.map { $0.git?.branch } == ["main", "main", nil, nil])
+        #expect(rows.map { $0.agent?.kind } == [.codex, nil, nil, .claudeCode])
+        #expect(rows[2].isHidden)
+        #expect(rows[2].project?.fullPath == src.path)
+        #expect(await inspector.requests[20] == 2)
+
+        try FileManager.default.removeItem(at: manifest)
+        try "ref: refs/heads/next".write(to: head, atomically: true, encoding: .utf8)
+        await inspector.replace(ProcessDetails(pid: 20, name: "claude"))
+        let changed = try await detector.scan(config: .defaults)
+        #expect(changed[0].project?.fullPath == src.path)
+        #expect(changed[0].git?.branch == "next")
+        #expect(changed[0].agent?.kind == .claudeCode)
+        #expect(await inspector.requests[20] == 4)
+    }
+
+    @Test func missingLauncherIsRetriedAndLivenessUsesEachServerStart() async throws {
+        let start = Date(timeIntervalSince1970: 100)
+        let servers = [Int32(10), 11, 12, 13].map { pid in
+            ProcessDetails(pid: pid, name: "node", startTime: start.addingTimeInterval(pid == 13 ? -5 : 5),
+                           agentEnvironment: ["CLAUDECODE": "1", "CLAUDE_PID": "20"])
+        }
+        let inspector = CountingInspector(servers + [ProcessDetails(pid: 20, name: "claude", startTime: start)],
+                                          misses: [20: [2]])
+        let detector = DefaultServerDetector(listenerSource: listeners(servers.map(\.pid)), inspector: inspector,
+                                             prober: RecordingProber(), homeDirectory: "/fixture")
+        let rows = try await detector.scan(config: .defaults)
+        #expect(rows.map { $0.agent?.launcherAlive } == [true, false, true, false])
+        #expect(await inspector.requests[20] == 4)
+    }
+
     @Test func scanErrorsPropagate() async {
         struct Failing: ListenerSource {
             func listeners() async throws -> [ListenerRecord] { throw DetectionError.commandFailed(executable: "lsof", status: 9) }

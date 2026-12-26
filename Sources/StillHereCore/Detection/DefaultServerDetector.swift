@@ -24,13 +24,21 @@ public actor DefaultServerDetector: ServerDetector {
         self.homeDirectory = homeDirectory
     }
 
+    private struct DirectoryFacts {
+        let project: ProjectLocation
+        let manifest: ManifestFacts?
+        let git: GitContext?
+    }
+
     public func scan(config: IgnoreConfiguration) async throws -> [ServerEntry] {
         let groups = ListenerGrouper.group(try await listenerSource.listeners())
         let details = await inspector.details(for: groups.flatMap(\.memberPIDs))
+        // Snapshot display facts once per exact cwd, only for this invocation.
+        var cache: [Data: DirectoryFacts] = [:]
         var entries: [ServerEntry] = []
         entries.reserveCapacity(groups.count)
         for group in groups {
-            entries.append(await makeEntry(group, process: details[group.rootPID], config: config))
+            entries.append(await makeEntry(group, process: details[group.rootPID], config: config, cache: &cache))
         }
         return entries
     }
@@ -39,32 +47,47 @@ public actor DefaultServerDetector: ServerDetector {
         await prober.probe(port: entry.port, bindings: entry.bindings)
     }
 
-    private func makeEntry(_ group: ListenerGroup, process: ProcessDetails?, config: IgnoreConfiguration) async -> ServerEntry {
-        let hiddenReason = IgnoreClassifier.classify(group, details: process, config: config)
-        let cwd = process?.cwd
+    private func directoryFacts(for cwd: String, cache: inout [Data: DirectoryFacts]) async -> DirectoryFacts {
+        // String equality folds canonically equivalent paths that some volumes distinguish.
+        let key = Data(cwd.utf8)
+        if let facts = cache[key] { return facts }
         var manifest: ManifestFacts?
-        if hiddenReason == nil, let cwd,
-           let directory = ManifestLocator.locate(from: cwd, home: homeDirectory) {
+        if let directory = ManifestLocator.locate(from: cwd, home: homeDirectory) {
             manifest = await manifests.facts(in: directory)
         }
-        let project = cwd.flatMap { cwd -> ProjectLocation? in
-            guard cwd != "/" else { return nil }
-            let cwdURL = URL(fileURLWithPath: cwd, isDirectory: true)
-            return ProjectLocation(cwd: cwdURL, projectRoot: manifest?.directory ?? cwdURL)
+        let url = URL(fileURLWithPath: cwd, isDirectory: true)
+        let project = ProjectLocation(cwd: url, projectRoot: manifest?.directory ?? url)
+        let git = GitReader.context(for: project.projectRoot.path(percentEncoded: false), home: homeDirectory)
+        let facts = DirectoryFacts(project: project, manifest: manifest, git: git)
+        cache[key] = facts
+        return facts
+    }
+
+    private func makeEntry(
+        _ group: ListenerGroup, process: ProcessDetails?, config: IgnoreConfiguration, cache: inout [Data: DirectoryFacts]
+    ) async -> ServerEntry {
+        let hiddenReason = IgnoreClassifier.classify(group, details: process, config: config)
+        let cwd = process?.cwd
+        var facts: DirectoryFacts?
+        var project: ProjectLocation?
+        if let cwd, cwd != "/" {
+            if hiddenReason == nil {
+                facts = await directoryFacts(for: cwd, cache: &cache)
+                project = facts?.project
+            } else {
+                let url = URL(fileURLWithPath: cwd, isDirectory: true)
+                project = ProjectLocation(cwd: url, projectRoot: url)
+            }
         }
         let framework = FrameworkDetector.guess(FrameworkSignals(
             argv: process?.argv ?? [],
             name: process?.name ?? group.rootCommand,
             executablePath: process?.executablePath,
             cwd: cwd,
-            manifest: manifest
+            manifest: facts?.manifest
         ))
-        var git: GitContext?
         var agent: AgentContext?
         if hiddenReason == nil, let process {
-            if let project, cwd != nil {
-                git = GitReader.context(for: project.projectRoot.path(percentEncoded: false), home: homeDirectory)
-            }
             agent = await agentContext(for: process)
         }
         return ServerEntry(
@@ -78,7 +101,7 @@ public actor DefaultServerDetector: ServerDetector {
             framework: framework,
             hiddenReason: hiddenReason,
             protection: IgnoreClassifier.protection(group, details: process),
-            git: git,
+            git: facts?.git,
             agent: agent
         )
     }
