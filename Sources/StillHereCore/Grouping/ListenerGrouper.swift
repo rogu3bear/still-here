@@ -27,7 +27,12 @@ public enum ListenerGrouper {
         var representative = Dictionary(uniqueKeysWithValues: pids.map { ($0, $0) })
         func find(_ pid: Int32) -> Int32 {
             var current = pid
-            while let next = representative[current], next != current { current = next }
+            // Halve long paths when listeners arrive child-first. Shallow trees need no writes.
+            while let next = representative[current], next != current {
+                guard let grandparent = representative[next], grandparent != next else { return next }
+                representative[current] = grandparent
+                current = grandparent
+            }
             return current
         }
         for record in members {
