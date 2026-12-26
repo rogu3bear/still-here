@@ -11,10 +11,46 @@ final class ServerListModel {
         case timer, menuOpened, manual, settingsChanged, serverStopped
     }
 
-    private(set) var servers: [ServerEntry] = []
+    @Observable
+    fileprivate final class ProbeSlot {
+        var record: ProbeRecord?
+    }
+
+    /// Membership is fixed for a scan. Only rows that are read or probed need an observable slot.
+    private final class Snapshot {
+        let servers: [ServerEntry]
+        private var slots: [ServerEntry.ProbeKey: ProbeSlot?]
+
+        init(_ servers: [ServerEntry], previous: Snapshot? = nil) {
+            self.servers = servers
+            slots = Dictionary(minimumCapacity: servers.count)
+            for entry in servers {
+                let key = entry.probeKey
+                // Store an empty slot for a current listener. Missing keys reject late results.
+                slots.updateValue(previous?.slots[key] ?? nil, forKey: key)
+            }
+        }
+
+        func slot(for key: ServerEntry.ProbeKey) -> ProbeSlot? {
+            guard let current = slots[key] else { return nil }
+            if let current { return current }
+            let slot = ProbeSlot()
+            slots[key] = slot
+            return slot
+        }
+
+        var records: [ServerEntry.ID: ProbeRecord] {
+            Dictionary(uniqueKeysWithValues: slots.values.compactMap { slot in
+                slot?.record.map { ($0.key.entryID, $0) }
+            })
+        }
+    }
+
+    private var snapshot = Snapshot([])
+    var servers: [ServerEntry] { snapshot.servers }
+    var probeRecords: [ServerEntry.ID: ProbeRecord] { snapshot.records }
     /// Running agent sessions and the checkouts they share.
     private(set) var sessionOverview = SessionOverview.empty
-    private(set) var probeRecords: [ServerEntry.ID: ProbeRecord] = [:]
     private(set) var lastError: String?
     private(set) var isRefreshing = false
     private(set) var lastRefreshed: Date?
@@ -31,7 +67,6 @@ final class ServerListModel {
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
     @ObservationIgnored private var probes = ProbeScheduler()
-    @ObservationIgnored private var currentProbeKeys: [ServerEntry.ID: ServerEntry.ProbeKey] = [:]
     @ObservationIgnored private var observedSettings: ObservedSettings?
 
     init(
@@ -72,8 +107,7 @@ final class ServerListModel {
 
     /// The probe for this exact process, if one has been taken.
     func probe(for entry: ServerEntry) -> ProbeResult? {
-        guard let record = probeRecords[entry.id], record.key == entry.probeKey else { return nil }
-        return record.result
+        snapshot.slot(for: entry.probeKey)?.record?.result
     }
 
     /// The scan's guess, refined by response headers when it was only a runtime guess.
@@ -180,8 +214,7 @@ final class ServerListModel {
         do {
             let entries = try await detector.scan(config: settings.ignoreConfiguration)
             if entries != servers {
-                servers = entries
-                updateProbeKeys()
+                snapshot = Snapshot(entries, previous: snapshot)
             }
             stopFlow.prune(keeping: servers)
             lastError = nil
@@ -191,17 +224,10 @@ final class ServerListModel {
         }
     }
 
-    /// Use the same process identities for pruning and for probes that finish after this scan.
-    private func updateProbeKeys() {
-        currentProbeKeys = Dictionary(uniqueKeysWithValues: servers.map { ($0.id, $0.probeKey) })
-        let kept = probeRecords.filter { currentProbeKeys[$0.key] == $0.value.key }
-        if kept.count != probeRecords.count { probeRecords = kept }
-    }
-
     private func probeStaleEntries(force: Bool) async {
         let batch = probes.entriesNeedingProbe(
             visibleServers,
-            records: force ? [:] : probeRecords,
+            lastProbe: { force ? nil : snapshot.slot(for: $0)?.record?.probedAt },
             now: clock.now,
             maxAge: settings.refreshInterval
         )
@@ -215,9 +241,7 @@ final class ServerListModel {
 
     /// Stores a probe only if the port still belongs to the process that was probed.
     func apply(_ result: ProbeResult, for key: ServerEntry.ProbeKey) {
-        let id = key.entryID
-        guard currentProbeKeys[id] == key else { return }
-        probeRecords[id] = ProbeRecord(key: key, result: result, probedAt: clock.now)
+        snapshot.slot(for: key)?.record = ProbeRecord(key: key, result: result, probedAt: clock.now)
     }
 
     static func describe(_ error: any Error) -> String {
