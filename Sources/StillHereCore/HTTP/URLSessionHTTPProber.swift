@@ -57,7 +57,7 @@ public final class URLSessionHTTPProber: HTTPProber {
         do {
             let (bytes, response) = try await session.bytes(for: request)
             defer { bytes.task.cancel() }
-            var body = Data()
+            var body = [UInt8]()
             body.reserveCapacity(TitleExtractor.maxBytes)
             for try await byte in bytes {
                 body.append(byte)
@@ -68,7 +68,7 @@ public final class URLSessionHTTPProber: HTTPProber {
                 host: host,
                 scheme: scheme,
                 status: http?.statusCode,
-                title: TitleExtractor.title(from: body),
+                title: TitleExtractor.title(fromUTF8: body),
                 location: http?.value(forHTTPHeaderField: "Location"),
                 serverHeader: http?.value(forHTTPHeaderField: "Server"),
                 poweredBy: http?.value(forHTTPHeaderField: "X-Powered-By"),

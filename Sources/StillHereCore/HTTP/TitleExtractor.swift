@@ -6,7 +6,11 @@ public enum TitleExtractor {
     public static let maxLength = 80
 
     public static func title(from data: Data) -> String? {
-        title(from: String(decoding: data.prefix(maxBytes), as: UTF8.self))
+        title(fromUTF8: data)
+    }
+
+    static func title(fromUTF8 bytes: some Collection<UInt8>) -> String? {
+        title(from: String(decoding: bytes.prefix(maxBytes), as: UTF8.self))
     }
 
     public static func title(from html: String) -> String? {
